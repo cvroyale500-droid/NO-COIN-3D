@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<title>No Coin Runner</title>
+<meta name="claude:search" content="Jogo 3D de corrida infinita parecido com Subway Surfers, mas o objetivo é NÃO pegar moedas. Um cronômetro conta o tempo sobrevivido e há um ranking local dos jogadores que ficaram mais tempo sem pegar moeda. Tem trens, barreiras baixas e altas.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#0f172a;--fg:#fff;--card:#1e293bee;--ac:#fbbf24;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;overflow:hidden;touch-action:none}
+canvas{position:fixed;top:0;bottom:0;left:50%;transform:translateX(-50%)}
+#hud{position:fixed;top:calc(env(safe-area-inset-top,0px) + 10px);left:0;right:0;text-align:center;font-size:40px;font-weight:800;text-shadow:0 2px 6px #000;pointer-events:none}
+#hud small{display:block;font-size:13px;font-weight:500;opacity:.8}
+#menu{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0008;padding:16px}
+.card{background:var(--card);border-radius:16px;padding:20px;max-width:340px;width:100%;text-align:center}
+h1{margin:0 0 6px;font-size:26px}p{margin:6px 0;font-size:14px;opacity:.9}
+input{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:0;font-size:16px;margin:8px 0;text-align:center}
+button{background:var(--ac);color:#000;border:0;border-radius:10px;padding:12px 28px;font-size:18px;font-weight:700;margin-top:6px}
+#mute{position:fixed;top:calc(env(safe-area-inset-top,0px) + 10px);right:10px;z-index:5;padding:6px 10px;font-size:18px;margin:0;background:#334155}
+.sk{padding:6px 10px;font-size:13px;margin:2px;background:#334155;color:#fff}.sk.on{background:var(--ac);color:#000}
+ol{text-align:left;margin:8px 0;padding-left:26px;font-size:14px;max-height:28vh;overflow:auto}
+li span{float:right;font-weight:700;color:var(--ac)}
+</style></head><body>
+<button id="mute">🔊</button>
+<div id="hud">0.00s<small id="sub"></small></div>
+<div id="menu"><div class="card">
+<h1>🚫🪙 No Coin Runner</h1>
+<p>Desvie dos trens e barreiras. <b>NÃO pegue moedas!</b> O cronômetro para quando você pegar uma moeda ou bater.</p>
+<p style="font-size:12px">← → muda de pista · ↑ pula · ↓ rola (ou deslize na tela)</p>
+<div id="over"></div>
+<div id="skins"></div>
+<input id="name" maxlength="12" placeholder="Seu nome">
+<button id="go">Jogar</button>
+<p><b>🏆 Ranking</b></p><ol id="rank"></ol>
+</div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const L=[-2.4,0,2.4];
+const R=new THREE.WebGLRenderer({antialias:true});
+document.body.prepend(R.domElement);
+const S=new THREE.Scene();S.background=new THREE.Color(0x7dd3fc);S.fog=new THREE.Fog(0x7dd3fc,30,95);
+const C=new THREE.PerspectiveCamera(75,1,.1,150);C.position.set(0,9,9);C.lookAt(0,0,-9);
+S.add(new THREE.HemisphereLight(0xffffff,0x556677,.9));
+const sun=new THREE.DirectionalLight(0xffffff,.7);sun.position.set(5,10,5);S.add(sun);
+function resize(){const w=Math.min(innerWidth,620);R.setSize(w,innerHeight);C.aspect=w/innerHeight;C.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+const M=(c)=>new THREE.MeshLambertMaterial({color:c});
+const box=(w,h,d,c)=>new THREE.Mesh(new THREE.BoxGeometry(w,h,d),M(c));
+// chão
+const ground=box(9,.2,200,0x4b5563);ground.position.set(0,-.1,-70);S.add(ground);
+const side=box(60,.2,200,0x65a30d);side.position.set(0,-.3,-70);S.add(side);
+// jogador
+const P=new THREE.Group();S.add(P);
+const SK=[
+{n:'Corredor',tone:0xf1c27d,shirt:0xef4444,pants:0x1e3a8a,shoe:0xffffff,hair:0x3b2314,bag:0xfacc15},
+{n:'Ninja',tone:0xe0ac69,shirt:0x111827,pants:0x111827,shoe:0x374151,hair:0x111827,band:0xdc2626},
+{n:'Neon',tone:0x8d5524,shirt:0x22c55e,pants:0x7c3aed,shoe:0xfde047,hair:0x111111,cap:0xfde047,bag:0x0ea5e9},
+{n:'Astro',tone:0xffdbac,shirt:0xf3f4f6,pants:0xe5e7eb,shoe:0xf97316,hair:0x7c5a2a,helm:1,bag:0x9ca3af}];
+let armL,armR,legL,legR,cur=0;
+const cyl=(a,b,h,c)=>new THREE.Mesh(new THREE.CylinderGeometry(a,b,h,14),M(c));
+const sph=(r,c)=>new THREE.Mesh(new THREE.SphereGeometry(r,16,12),M(c));
+const at=(m,x,y,z,p)=>{m.position.set(x,y,z);(p||P).add(m);return m};
+function pv(x,y){const g=new THREE.Group();g.position.set(x,y,0);P.add(g);return g}
+function build(k){P.clear();const s=SK[k];
+ const t=cyl(.36,.3,.85,s.shirt);t.scale.z=.65;at(t,0,.98,0);
+ at(cyl(.1,.1,.15,s.tone),0,1.47,0);
+ const h=sph(.28,s.tone);h.scale.y=1.1;at(h,0,1.75,0);
+ [-.1,.1].forEach(x=>at(sph(.04,0x111111),x,1.78,-.25));
+ const hr=new THREE.Mesh(new THREE.SphereGeometry(.3,16,10,0,Math.PI*2,0,Math.PI*.55),M(s.hair));at(hr,0,1.78,.02);
+ if(s.cap){at(cyl(.31,.31,.1,s.cap),0,1.98,0);at(box(.3,.04,.22,s.cap),0,1.93,-.3)}
+ if(s.band)at(cyl(.305,.305,.08,s.band),0,1.84,0);
+ if(s.helm){const g=sph(.38,0x93c5fd);g.material=new THREE.MeshLambertMaterial({color:0x93c5fd,transparent:true,opacity:.35});at(g,0,1.77,0)}
+ if(s.bag)at(box(.5,.6,.22,s.bag),0,1.05,.28);
+ armL=pv(-.5,1.3);armR=pv(.5,1.3);legL=pv(-.17,.55);legR=pv(.17,.55);
+ [armL,armR].forEach(a=>{at(cyl(.12,.09,.4,s.shirt),0,-.2,0,a);at(cyl(.08,.07,.35,s.tone),0,-.55,0,a);at(sph(.085,s.tone),0,-.75,0,a)});
+ [legL,legR].forEach(l=>{at(cyl(.14,.11,.55,s.pants),0,-.275,0,l);at(box(.22,.12,.36,s.shoe),0,-.5,-.06,l)});
+}
+$('skins').innerHTML=SK.map((s,i)=>'<button class="sk" data-i="'+i+'">'+s.n+'</button>').join('');
+function pick(i){cur=i;try{localStorage.setItem('nocoin-skin',i)}catch(e){}build(i);document.querySelectorAll('.sk').forEach((b,j)=>b.classList.toggle('on',j===i))}
+$('skins').onclick=e=>{if(e.target.dataset.i!==undefined)pick(+e.target.dataset.i)};
+let sv=0;try{sv=+localStorage.getItem('nocoin-skin')||0}catch(e){}pick(SK[sv]?sv:0);
+// estado
+let objs=[],run=false,t0=0,speed=18,lane=1,px=0,py=0,vy=0,roll=0,nextZ=0,tie=0,pend=null;
+const coinGeo=new THREE.CylinderGeometry(.4,.4,.1,16),coinM=M(0xfacc15);
+function add(m,x,z,type,h){m.position.x=x;m.position.z=z;S.add(m);objs.push({m,type,x,z,h})}
+function spawnRow(z){
+  const free=Math.floor(Math.random()*3),kinds=[];
+  for(let i=0;i<3;i++){
+    if(i===free){kinds.push(Math.random()<.7?'coin':'none');continue}
+    const r=Math.random();kinds.push(r<.4?'train':r<.65?'low':r<.9?'high':'none');
+  }
+  kinds.forEach((k,i)=>{const x=L[i];
+    if(k==='train'){const len=10+Math.random()*10;const m=box(2,3.2,len,0x2563eb);m.position.y=1.6;
+      const s=box(2.02,.6,len+.02,0xf59e0b);s.position.y=0;m.add(s);add(m,x,z-len/2,'train',len)}
+    else if(k==='low'){const m=box(2.2,.9,.5,0xf97316);m.position.y=.45;add(m,x,z,'low',.5)}
+    else if(k==='high'){const g=new THREE.Group();const bar=box(2.4,.5,.5,0xdc2626);bar.position.y=1.7;
+      const a=box(.2,1.9,.3,0x9ca3af),b=a.clone();a.position.set(-1.1,.95,0);b.position.set(1.1,.95,0);g.add(bar,a,b);add(g,x,z,'high',.5)}
+    else if(k==='coin'){for(let j=0;j<4;j++){const m=new THREE.Mesh(coinGeo,coinM);m.rotation.x=Math.PI/2;m.position.y=1;add(m,x,z-j*2,'coin',.4)}}
+  });
+}
+function reset(){objs.forEach(o=>S.remove(o.m));objs=[];speed=18;lane=1;px=0;py=0;vy=0;roll=0;nextZ=-20;tie=0;
+  for(let z=-130;z<0;z+=4)addTie(z)}
+function addTie(z){const m=box(7,.05,.4,0x78716c);m.position.set(0,.02,z);S.add(m);objs.push({m,type:'tie',x:0,z,h:.4})}
+let AC=null,mute=false,stepT=0;
+function snd(f1,f2,d,type,vol){if(mute)return;try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume();const o=AC.createOscillator(),g=AC.createGain(),t=AC.currentTime;o.type=type||'sine';o.frequency.setValueAtTime(f1,t);o.frequency.exponentialRampToValueAtTime(f2,t+d);g.gain.setValueAtTime(vol||.15,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g);g.connect(AC.destination);o.start(t);o.stop(t+d)}catch(e){}}
+function noise(d,v){if(mute||!AC)return;try{const n=Math.floor(AC.sampleRate*d),b=AC.createBuffer(1,n,AC.sampleRate),a=b.getChannelData(0);for(let i=0;i<n;i++)a[i]=(Math.random()*2-1)*(1-i/n);const s=AC.createBufferSource(),g=AC.createGain();g.gain.value=v;s.buffer=b;s.connect(g);g.connect(AC.destination);s.start()}catch(e){}}
+const SFX={
+ start:()=>{snd(300,300,.1,'square',.1);setTimeout(()=>snd(450,450,.1,'square',.1),120);setTimeout(()=>snd(600,900,.25,'square',.1),240)},
+ jump:()=>snd(250,650,.25,'square',.07),
+ dive:()=>snd(600,110,.25,'sawtooth',.07),
+ move:()=>snd(420,200,.1,'triangle',.1),
+ coin:()=>{snd(988,1319,.15,'square',.12);setTimeout(()=>snd(1319,1760,.3,'square',.12),120);setTimeout(()=>snd(300,80,.5,'sawtooth',.1),350)},
+ crash:()=>{snd(220,30,.5,'sawtooth',.25);noise(.45,.3)}};
+$('mute').onclick=()=>{mute=!mute;$('mute').textContent=mute?'🔇':'🔊'};
+function start(){SFX.start();reset();run=true;t0=performance.now();$('menu').style.display='none';$('sub').textContent='sem pegar moeda'}
+function end(why){run=false;why.includes('moeda')?SFX.coin():SFX.crash();const t=(performance.now()-t0)/1000;
+  $('over').innerHTML='<p><b>'+why+'</b></p><p style="font-size:28px;color:var(--ac)">'+t.toFixed(2)+'s</p>';
+  const n=($('name').value||'Anônimo').trim().slice(0,12);let r=load();r.push({n,t});r.sort((a,b)=>b.t-a.t);r=r.slice(0,10);
+  try{localStorage.setItem('nocoin-rank',JSON.stringify(r))}catch(e){}
+  show(r);$('go').textContent='Jogar de novo';$('menu').style.display='flex'}
+function load(){try{return JSON.parse(localStorage.getItem('nocoin-rank'))||[]}catch(e){return []}}
+function show(r){$('rank').innerHTML=r.length?r.map(x=>'<li>'+x.n.replace(/[<>&]/g,'')+'<span>'+x.t.toFixed(2)+'s</span></li>').join(''):'<li style="list-style:none;opacity:.6">Ninguém ainda</li>'}
+show(load());
+$('go').onclick=start;
+// controles
+function move(d){const n=Math.max(0,Math.min(2,lane+d));if(n!==lane)SFX.move();lane=n}
+function jump(){if(py<=0.01){roll=0;vy=13.5;SFX.jump()}}
+function dive(){roll=.7;if(py>0)vy=-16;SFX.dive()}
+addEventListener('keydown',e=>{if(!run)return;const k=e.key;
+  if(k==='ArrowLeft'||k==='a')move(-1);else if(k==='ArrowRight'||k==='d')move(1);
+  else if(k==='ArrowUp'||k==='w'||k===' ')jump();else if(k==='ArrowDown'||k==='s')dive()});
+let sx,sy;addEventListener('touchstart',e=>{sx=e.touches[0].clientX;sy=e.touches[0].clientY},{passive:true});
+addEventListener('touchend',e=>{if(!run)return;const dx=e.changedTouches[0].clientX-sx,dy=e.changedTouches[0].clientY-sy;
+  if(Math.abs(dx)<20&&Math.abs(dy)<20)return;
+  if(Math.abs(dx)>Math.abs(dy))move(dx>0?1:-1);else dy<0?jump():dive()},{passive:true});
+// loop
+let last=performance.now();
+function loop(now){requestAnimationFrame(loop);const dt=Math.min((now-last)/1000,.05);last=now;
+  if(run){
+    speed+=dt*.25;const dz=speed*dt;
+    px+=(L[lane]-px)*Math.min(1,dt*14);
+    vy-=30*dt;py+=vy*dt;if(py<0){py=0;vy=0}
+    if(roll>0)roll-=dt;
+    P.position.set(px,py,0);P.scale.y=roll>0?.5:1;P.rotation.z=(L[lane]-px)*-.1;
+    stepT-=dt;if(py<.05&&roll<=0&&stepT<=0){stepT=.28*18/speed;snd(130,60,.06,'triangle',.07)}
+    const air=py>.05,sw=air?0:Math.sin(now/1000*speed*.55)*.9;
+    legL.rotation.x=air?.7:sw;legR.rotation.x=air?-.7:-sw;
+    armL.rotation.x=air?-2.6:-sw;armR.rotation.x=air?-2.6:sw;
+    nextZ+=dz;if(nextZ>-8*0+0){}
+    let minZ=0;objs.forEach(o=>{o.z+=dz;o.m.position.z=o.z;if(o.type==='coin')o.m.rotation.z+=dt*5;if(o.z<minZ)minZ=o.z});
+    // gerar novas linhas à frente
+    while(nextZ>-0){nextZ-=22;spawnRow(-120-0)}
+    tie+=dz;while(tie>4){tie-=4;addTie(-130)}
+    for(const o of objs){if(o.type==='tie')continue;
+      const half=o.h/2;if(o.z-half>1||o.z+half<-1||Math.abs(o.x-px)>1.0)continue;
+      if(o.type==='coin'){if(py<.6){end('🪙 Você pegou uma moeda!');break}}
+      else if(o.type==='train'){if(py<3.2){end('🚆 Bateu no trem!');break}}
+      else if(o.type==='low'){if(py<.9){end('🚧 Bateu na barreira!');break}}
+      else if(o.type==='high'){if(roll<=0){end('⛔ Bateu na barreira alta!');break}}
+    }
+    objs=objs.filter(o=>{if(o.z-o.h/2>12){S.remove(o.m);return false}return true});
+    $('hud').firstChild.nodeValue=((performance.now()-t0)/1000).toFixed(2)+'s';
+  }
+  R.render(S,C)}
+reset();requestAnimationFrame(loop);
+</script></body></html>
